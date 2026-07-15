@@ -1,9 +1,6 @@
 const LANGUAGE_LABELS: Record<string, string> = {
   vi: "Vietnamese",
   "zh-TW": "Traditional Chinese used in Taiwan",
-  en: "English",
-  ja: "Japanese",
-  ko: "Korean",
 };
 
 type TranslateBody = {
@@ -20,25 +17,39 @@ async function translateWithGroq(text: string, source: string, target: string, a
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: process.env.GROQ_TEXT_MODEL || "openai/gpt-oss-20b",
+      model: process.env.GROQ_TRANSLATION_MODEL || "llama-3.1-8b-instant",
       messages: [
         {
           role: "system",
-          content: `Translate spoken meeting content from ${LANGUAGE_LABELS[source]} to ${LANGUAGE_LABELS[target]}. Return only the translated text. Preserve every sentence, name, number, date, decision, and professional tone. Do not summarize or add explanations.`,
+          content: `Translate spoken meeting content from ${LANGUAGE_LABELS[source]} to ${LANGUAGE_LABELS[target]}. Preserve every sentence, name, number, date, decision, and professional tone. Use Traditional Chinese characters when the target is Chinese. Do not summarize or explain. Return one valid JSON object with exactly these string fields: {"translation":"...","pronunciation":"..."}. The pronunciation must be Hanyu Pinyin with tone marks for the Chinese text: romanize the original when the source is Chinese, or romanize the translation when the target is Chinese. Never romanize Vietnamese. Do not use Markdown.`,
         },
         { role: "user", content: text },
       ],
       temperature: 0.1,
-      max_completion_tokens: 1200,
+      max_completion_tokens: 650,
+      response_format: { type: "json_object" },
     }),
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(12_000),
   });
   const result = (await response.json().catch(() => ({}))) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
-  const translation = result.choices?.[0]?.message?.content?.trim();
-  if (!response.ok || !translation) throw new Error("groq_translation_failed");
-  return translation;
+  const content = result.choices?.[0]?.message?.content?.trim();
+  if (!response.ok || !content) throw new Error("groq_translation_failed");
+  let parsed: { translation?: unknown; pronunciation?: unknown };
+  try {
+    parsed = JSON.parse(content) as { translation?: unknown; pronunciation?: unknown };
+  } catch {
+    throw new Error("groq_translation_invalid_json");
+  }
+  if (typeof parsed.translation !== "string" || !parsed.translation.trim()) {
+    throw new Error("groq_translation_empty");
+  }
+  return {
+    translation: parsed.translation.trim(),
+    pronunciation:
+      typeof parsed.pronunciation === "string" ? parsed.pronunciation.trim() : "",
+  };
 }
 
 async function translateWithFallback(text: string, source: string, target: string) {
@@ -54,7 +65,7 @@ async function translateWithFallback(text: string, source: string, target: strin
   if (!response.ok || typeof translation !== "string" || !translation.trim()) {
     throw new Error("fallback_translation_failed");
   }
-  return translation.trim();
+  return { translation: translation.trim(), pronunciation: "" };
 }
 
 export async function POST(request: Request) {
@@ -71,14 +82,14 @@ export async function POST(request: Request) {
   if (!text || text.length > 3_000 || !LANGUAGE_LABELS[source] || !LANGUAGE_LABELS[target]) {
     return Response.json({ error: "invalid_request" }, { status: 400 });
   }
-  if (source === target) return Response.json({ translation: text });
+  if (source === target) return Response.json({ translation: text, pronunciation: "" });
 
   try {
     const apiKey = process.env.GROQ_API_KEY;
-    const translation = apiKey
+    const result = apiKey
       ? await translateWithGroq(text, source, target, apiKey)
       : await translateWithFallback(text, source, target);
-    return Response.json({ translation }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return Response.json({ error: "translation_unavailable" }, { status: 502 });
   }

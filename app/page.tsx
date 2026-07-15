@@ -40,6 +40,8 @@ type TranscriptSegment = {
   id: string;
   source: string;
   translation: string;
+  pronunciation: string;
+  transcribing: boolean;
   translating: boolean;
 };
 
@@ -68,18 +70,20 @@ type SavedSession = {
   targetLabel: string;
   sourceText: string;
   targetText: string;
+  segments?: TranscriptSegment[];
+  isDraft?: boolean;
   summary?: MeetingSummary;
 };
 
 const LANGUAGES: LanguageOption[] = [
-  { code: "vi", speechCode: "vi-VN", label: "Tiếng Việt", shortLabel: "VI", mark: "VĨ" },
   { code: "zh-TW", speechCode: "zh-TW", label: "Trung phồn thể", shortLabel: "ZH", mark: "中" },
-  { code: "en", speechCode: "en-US", label: "English", shortLabel: "EN", mark: "EN" },
-  { code: "ja", speechCode: "ja-JP", label: "Nhật Bản", shortLabel: "JA", mark: "あ" },
-  { code: "ko", speechCode: "ko-KR", label: "Hàn Quốc", shortLabel: "KO", mark: "한" },
+  { code: "vi", speechCode: "vi-VN", label: "Tiếng Việt", shortLabel: "VI", mark: "VĨ" },
 ];
 
 const STORAGE_KEY = "lingocabin-sessions-v1";
+const HISTORY_DB_NAME = "lingocabin-history";
+const HISTORY_STORE_NAME = "sessions";
+const MAX_SAVED_SESSIONS = 30;
 
 const makeId = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -92,12 +96,79 @@ const formatDuration = (seconds: number) => {
   return `${minutes}:${remaining}`;
 };
 
-const persistSessions = (sessions: SavedSession[]) => {
+const readLegacySessions = () => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(0, 30)));
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as SavedSession[];
+    return Array.isArray(saved) ? saved : [];
   } catch {
-    // The live session still works when private browsing blocks storage.
+    return [];
   }
+};
+
+const openHistoryDatabase = () =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(HISTORY_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(HISTORY_STORE_NAME)) {
+        request.result.createObjectStore(HISTORY_STORE_NAME, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+const loadSessions = async () => {
+  const fallback = readLegacySessions();
+  if (!("indexedDB" in window)) return fallback;
+
+  try {
+    const database = await openHistoryDatabase();
+    const sessions = await new Promise<SavedSession[]>((resolve, reject) => {
+      const transaction = database.transaction(HISTORY_STORE_NAME, "readonly");
+      const request = transaction.objectStore(HISTORY_STORE_NAME).getAll();
+      request.onsuccess = () => resolve(request.result as SavedSession[]);
+      request.onerror = () => reject(request.error);
+    });
+    database.close();
+    if (!sessions.length && fallback.length) {
+      void persistSessions(fallback);
+      return fallback;
+    }
+    return sessions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MAX_SAVED_SESSIONS);
+  } catch {
+    return fallback;
+  }
+};
+
+const persistSessions = async (sessions: SavedSession[]) => {
+  const trimmed = sessions.slice(0, MAX_SAVED_SESSIONS);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {}
+  if (!("indexedDB" in window)) return;
+
+  try {
+    const database = await openHistoryDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(HISTORY_STORE_NAME, "readwrite");
+      const store = transaction.objectStore(HISTORY_STORE_NAME);
+      store.clear();
+      for (const session of trimmed) store.put(session);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    database.close();
+  } catch {
+    // localStorage remains as a fallback when IndexedDB is unavailable.
+  }
+};
+
+let historyWriteQueue: Promise<void> = Promise.resolve();
+const schedulePersistSessions = (sessions: SavedSession[]) => {
+  historyWriteQueue = historyWriteQueue
+    .catch(() => undefined)
+    .then(() => persistSessions(sessions));
 };
 
 const mergeSamples = (chunks: Float32Array[], sampleCount: number) => {
@@ -159,8 +230,8 @@ const encodeWav = (samples: Float32Array, sampleRate: number) => {
 };
 
 export default function Home() {
-  const [sourceCode, setSourceCode] = useState("vi");
-  const [targetCode, setTargetCode] = useState("zh-TW");
+  const [sourceCode, setSourceCode] = useState("zh-TW");
+  const [targetCode, setTargetCode] = useState("vi");
   const [status, setStatus] = useState<SessionStatus>("idle");
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [elapsed, setElapsed] = useState(0);
@@ -190,9 +261,12 @@ export default function Home() {
   const recordingResolveRef = useRef<((blob: Blob | null) => void) | null>(null);
   const recordingPromiseRef = useRef<Promise<Blob | null>>(Promise.resolve(null));
   const recordingUrlRef = useRef("");
-  const sttQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const translationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const sttTasksRef = useRef<Set<Promise<void>>>(new Set());
+  const translationTasksRef = useRef<Set<Promise<void>>>(new Set());
   const segmentsRef = useRef<TranscriptSegment[]>([]);
+  const sessionsRef = useRef<SavedSession[]>([]);
+  const activeSessionRef = useRef<{ id: string; createdAt: string } | null>(null);
+  const spokenSegmentIndexRef = useRef(0);
   const liveRef = useRef(false);
   const startedAtRef = useRef(0);
   const autoSpeakRef = useRef(true);
@@ -218,13 +292,15 @@ export default function Home() {
   }, [autoSpeak]);
 
   useEffect(() => {
-    let savedSessions: SavedSession[] = [];
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as SavedSession[];
-      if (Array.isArray(saved)) savedSessions = saved;
-    } catch {}
-    const timeout = window.setTimeout(() => setSessions(savedSessions), 0);
-    return () => window.clearTimeout(timeout);
+    let cancelled = false;
+    void loadSessions().then((savedSessions) => {
+      if (cancelled) return;
+      sessionsRef.current = savedSessions;
+      setSessions(savedSessions);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -258,6 +334,49 @@ export default function Home() {
     setSegments(next);
   }, []);
 
+  const updateSavedSessions = useCallback((next: SavedSession[]) => {
+    const trimmed = next.slice(0, MAX_SAVED_SESSIONS);
+    sessionsRef.current = trimmed;
+    setSessions(trimmed);
+    schedulePersistSessions(trimmed);
+  }, []);
+
+  const persistActiveSession = useCallback(
+    (
+      currentSegments: TranscriptSegment[],
+      options: { isDraft?: boolean; duration?: number; summary?: MeetingSummary } = {},
+    ) => {
+      const identity = activeSessionRef.current;
+      if (!identity) return;
+      const cleanSegments = currentSegments
+        .filter((segment) => segment.source || segment.translation)
+        .map((segment) => ({ ...segment }));
+      const saved: SavedSession = {
+        id: identity.id,
+        createdAt: identity.createdAt,
+        duration:
+          options.duration ??
+          (startedAtRef.current
+            ? Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000))
+            : 0),
+        sourceCode: sourceRef.current.code,
+        targetCode: targetRef.current.code,
+        sourceLabel: sourceRef.current.label,
+        targetLabel: targetRef.current.label,
+        sourceText: cleanSegments.map((segment) => segment.source).filter(Boolean).join(" "),
+        targetText: cleanSegments.map((segment) => segment.translation).filter(Boolean).join(" "),
+        segments: cleanSegments,
+        isDraft: options.isDraft ?? true,
+        summary: options.summary,
+      };
+      updateSavedSessions([
+        saved,
+        ...sessionsRef.current.filter((session) => session.id !== identity.id),
+      ]);
+    },
+    [updateSavedSessions],
+  );
+
   const speakTranslation = useCallback((text: string, language: LanguageOption) => {
     if (!autoSpeakRef.current || !("speechSynthesis" in window) || !text) return;
     const utterance = new SpeechSynthesisUtterance(text);
@@ -266,6 +385,20 @@ export default function Home() {
     utterance.pitch = 1;
     window.speechSynthesis.speak(utterance);
   }, []);
+
+  const speakCompletedInOrder = useCallback(
+    (currentSegments: TranscriptSegment[]) => {
+      while (spokenSegmentIndexRef.current < currentSegments.length) {
+        const segment = currentSegments[spokenSegmentIndexRef.current];
+        if (segment.transcribing || segment.translating) break;
+        if (segment.translation && !segment.translation.startsWith("Chưa dịch")) {
+          speakTranslation(segment.translation, targetRef.current);
+        }
+        spokenSegmentIndexRef.current += 1;
+      }
+    },
+    [speakTranslation],
+  );
 
   const translateText = useCallback(async (text: string) => {
     const response = await fetch("/api/translate", {
@@ -279,32 +412,32 @@ export default function Home() {
     });
 
     if (!response.ok) throw new Error("translation_failed");
-    const data = (await response.json()) as { translation?: string };
+    const data = (await response.json()) as { translation?: string; pronunciation?: string };
     if (!data.translation) throw new Error("translation_empty");
-    return data.translation;
+    return {
+      translation: data.translation,
+      pronunciation: data.pronunciation?.trim() ?? "",
+    };
   }, []);
 
   const queueTranslation = useCallback(
-    (sourceText: string) => {
-      const id = makeId();
-      const pending: TranscriptSegment = {
-        id,
-        source: sourceText,
-        translation: "",
-        translating: true,
-      };
-      updateSegments([...segmentsRef.current, pending]);
-
-      translationQueueRef.current = translationQueueRef.current.then(async () => {
+    (id: string, sourceText: string) => {
+      const task = (async () => {
         try {
           const translated = await translateText(sourceText);
           const next = segmentsRef.current.map((segment) =>
             segment.id === id
-              ? { ...segment, translation: translated, translating: false }
+              ? {
+                  ...segment,
+                  translation: translated.translation,
+                  pronunciation: translated.pronunciation,
+                  translating: false,
+                }
               : segment,
           );
           updateSegments(next);
-          speakTranslation(translated, targetRef.current);
+          persistActiveSession(next);
+          speakCompletedInOrder(next);
         } catch {
           const next = segmentsRef.current.map((segment) =>
             segment.id === id
@@ -316,21 +449,39 @@ export default function Home() {
               : segment,
           );
           updateSegments(next);
+          persistActiveSession(next);
+          speakCompletedInOrder(next);
           setErrorMessage("Kết nối dịch bị gián đoạn. Bản ghi âm vẫn đang tiếp tục.");
         }
-      });
+      })();
+      translationTasksRef.current.add(task);
+      void task.finally(() => translationTasksRef.current.delete(task));
     },
-    [speakTranslation, translateText, updateSegments],
+    [persistActiveSession, speakCompletedInOrder, translateText, updateSegments],
   );
 
   const queueAudioChunk = useCallback(
     (audio: Blob) => {
       if (audio.size <= 44) return;
+      const id = makeId();
+      const pending: TranscriptSegment = {
+        id,
+        source: "",
+        translation: "",
+        pronunciation: "",
+        transcribing: true,
+        translating: false,
+      };
+      updateSegments([...segmentsRef.current, pending]);
       setPendingChunks((current) => current + 1);
 
-      sttQueueRef.current = sttQueueRef.current
-        .then(async () => {
-          const contextPrompt = segmentsRef.current.map((segment) => segment.source).join(" ").slice(-500);
+      const task = (async () => {
+        try {
+          const contextPrompt = segmentsRef.current
+            .map((segment) => segment.source)
+            .filter(Boolean)
+            .join(" ")
+            .slice(-500);
           const formData = new FormData();
           formData.append("audio", audio, `meeting-${Date.now()}.wav`);
           formData.append("source", sourceRef.current.code);
@@ -340,19 +491,40 @@ export default function Home() {
           const data = (await response.json().catch(() => ({}))) as { text?: string; error?: string };
           if (!response.ok) throw new Error(data.error || "transcription_failed");
           const text = data.text?.trim();
-          if (text) queueTranslation(text);
-        })
-        .catch((error: unknown) => {
+          if (text) {
+            const next = segmentsRef.current.map((segment) =>
+              segment.id === id
+                ? { ...segment, source: text, transcribing: false, translating: true }
+                : segment,
+            );
+            updateSegments(next);
+            persistActiveSession(next);
+            queueTranslation(id, text);
+          } else {
+            const next = segmentsRef.current.filter((segment) => segment.id !== id);
+            updateSegments(next);
+            persistActiveSession(next);
+            speakCompletedInOrder(next);
+          }
+        } catch (error: unknown) {
+          const next = segmentsRef.current.filter((segment) => segment.id !== id);
+          updateSegments(next);
+          persistActiveSession(next);
+          speakCompletedInOrder(next);
           const reason = error instanceof Error ? error.message : "transcription_failed";
           setErrorMessage(
             reason === "groq_not_configured"
               ? "Chưa cấu hình GROQ_API_KEY trên server. Bạn cần thêm key trên Vercel rồi deploy lại."
               : "Groq chưa phiên âm được một đoạn. Phiên ghi âm vẫn tiếp tục.",
           );
-        })
-        .finally(() => setPendingChunks((current) => Math.max(0, current - 1)));
+        } finally {
+          setPendingChunks((current) => Math.max(0, current - 1));
+        }
+      })();
+      sttTasksRef.current.add(task);
+      void task.finally(() => sttTasksRef.current.delete(task));
     },
-    [queueTranslation],
+    [persistActiveSession, queueTranslation, speakCompletedInOrder, updateSegments],
   );
 
   const flushPcmBuffer = useCallback(() => {
@@ -392,8 +564,10 @@ export default function Home() {
     setProcessingMessage("");
     setMeetingSummary(null);
     updateSegments([]);
-    sttQueueRef.current = Promise.resolve();
-    translationQueueRef.current = Promise.resolve();
+    sttTasksRef.current.clear();
+    translationTasksRef.current.clear();
+    activeSessionRef.current = null;
+    spokenSegmentIndexRef.current = 0;
     window.speechSynthesis?.cancel();
 
     if (recordingUrl) {
@@ -478,7 +652,7 @@ export default function Home() {
         for (const sample of copy) energy += sample * sample;
         const rms = Math.sqrt(energy / copy.length);
         const now = Date.now();
-        const hasVoice = rms >= 0.009;
+        const hasVoice = rms >= 0.005;
 
         pcmChunksRef.current.push(copy);
         pcmSampleCountRef.current += copy.length;
@@ -494,11 +668,13 @@ export default function Home() {
           return;
         }
 
-        const pausedAfterSentence = duration >= 4 && now - lastVoiceAtRef.current >= 850;
-        if (pausedAfterSentence || duration >= 10) flushPcmBuffer();
+        const pausedAfterSentence = duration >= 2.5 && now - lastVoiceAtRef.current >= 600;
+        if (pausedAfterSentence || duration >= 5) flushPcmBuffer();
       };
 
       recorder.start(1000);
+      activeSessionRef.current = { id: makeId(), createdAt: new Date().toISOString() };
+      persistActiveSession([], { isDraft: true });
       setStatus("live");
     } catch (error) {
       liveRef.current = false;
@@ -518,7 +694,7 @@ export default function Home() {
         setErrorMessage("Không thể mở micro. Hãy kiểm tra quyền truy cập và thử lại.");
       }
     }
-  }, [flushPcmBuffer, recordingUrl, updateSegments]);
+  }, [flushPcmBuffer, persistActiveSession, recordingUrl, updateSegments]);
 
   const finishSession = useCallback(async () => {
     if (!liveRef.current) return;
@@ -536,9 +712,9 @@ export default function Home() {
     streamRef.current = null;
     window.speechSynthesis?.cancel();
 
-    await sttQueueRef.current;
+    await Promise.allSettled(Array.from(sttTasksRef.current));
     setProcessingMessage("Đang hoàn tất bản dịch…");
-    await translationQueueRef.current;
+    await Promise.allSettled(Array.from(translationTasksRef.current));
     await Promise.race([
       recordingPromiseRef.current,
       new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
@@ -549,11 +725,20 @@ export default function Home() {
     const transcript = completedSegments.map((segment) => segment.source).join(" ");
     let summary: MeetingSummary | undefined;
 
+    if (completedSegments.length) {
+      persistActiveSession(completedSegments, { isDraft: false, duration });
+    }
+
     if (transcript) {
       setProcessingMessage("Groq AI đang tổng hợp biên bản và ý quan trọng…");
       try {
         summary = await summarizeMeeting(transcript);
         setMeetingSummary(summary);
+        persistActiveSession(completedSegments, {
+          isDraft: false,
+          duration,
+          summary,
+        });
       } catch (error) {
         const reason = error instanceof Error ? error.message : "summary_failed";
         setErrorMessage(
@@ -564,31 +749,16 @@ export default function Home() {
       }
     } else {
       setErrorMessage("Chưa phát hiện được lời nói trong phiên này. Hãy đặt iPhone gần người nói hơn.");
+      const activeId = activeSessionRef.current?.id;
+      if (activeId) {
+        updateSavedSessions(sessionsRef.current.filter((session) => session.id !== activeId));
+      }
     }
-
-    if (completedSegments.length) {
-      const saved: SavedSession = {
-        id: makeId(),
-        createdAt: new Date().toISOString(),
-        duration,
-        sourceCode: sourceRef.current.code,
-        targetCode: targetRef.current.code,
-        sourceLabel: sourceRef.current.label,
-        targetLabel: targetRef.current.label,
-        sourceText: transcript,
-        targetText: completedSegments.map((segment) => segment.translation).join(" "),
-        summary,
-      };
-      setSessions((current) => {
-        const next = [saved, ...current].slice(0, 30);
-        persistSessions(next);
-        return next;
-      });
-    }
+    activeSessionRef.current = null;
     setElapsed(duration);
     setProcessingMessage("");
     setStatus("finished");
-  }, [flushPcmBuffer, summarizeMeeting]);
+  }, [flushPcmBuffer, persistActiveSession, summarizeMeeting, updateSavedSessions]);
 
   const exportMinutes = (summary: MeetingSummary | undefined | null, transcript: string) => {
     if (!summary) return;
@@ -611,8 +781,7 @@ export default function Home() {
   };
 
   const clearHistory = () => {
-    setSessions([]);
-    persistSessions([]);
+    updateSavedSessions([]);
   };
 
   const filteredSessions = sessions.filter((session) => {
@@ -808,8 +977,18 @@ export default function Home() {
                     <div><small>LỜI GỐC</small><strong>{source.label}</strong></div>
                   </header>
                   <div className="transcript-copy">
-                    {segments.map((segment) => <p key={segment.id}>{segment.source}</p>)}
-                    {pendingChunks > 0 && <p className="interim">Groq đang chuyển giọng nói thành văn bản…</p>}
+                    {segments.map((segment) => (
+                      <div className="segment-block" key={segment.id}>
+                        {segment.transcribing ? (
+                          <p className="interim translating"><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></p>
+                        ) : (
+                          <p>{segment.source}</p>
+                        )}
+                        {!segment.transcribing && sourceCode === "zh-TW" && segment.pronunciation && (
+                          <small className="pronunciation">Pinyin · {segment.pronunciation}</small>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 </article>
 
@@ -821,9 +1000,14 @@ export default function Home() {
                   </header>
                   <div className="transcript-copy translated-copy">
                     {segments.map((segment) => (
-                      <p key={segment.id} className={segment.translating ? "translating" : ""}>
-                        {segment.translating ? <><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></> : segment.translation}
-                      </p>
+                      <div className="segment-block" key={segment.id}>
+                        <p className={segment.transcribing || segment.translating ? "translating" : ""}>
+                          {segment.transcribing || segment.translating ? <><span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" /></> : segment.translation}
+                        </p>
+                        {!segment.transcribing && !segment.translating && targetCode === "zh-TW" && segment.pronunciation && (
+                          <small className="pronunciation">Pinyin · {segment.pronunciation}</small>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </article>
@@ -931,14 +1115,14 @@ export default function Home() {
               {filteredSessions.length ? filteredSessions.map((session) => (
                 <article className="history-card" key={session.id}>
                   <div className="history-card-top">
-                    <span className="history-language">{session.sourceCode.toUpperCase()} <ArrowLeftRight size={13} /> {session.targetCode.toUpperCase()}</span>
+                    <span className="history-language">{session.sourceCode.toUpperCase()} <ArrowLeftRight size={13} /> {session.targetCode.toUpperCase()} {session.isDraft && <em>ĐANG LƯU</em>}</span>
                     <span><Clock3 size={14} /> {formatDuration(session.duration)}</span>
                   </div>
                   <p>{session.summary?.overview ?? session.sourceText}</p>
                   <p className="history-translation">{session.summary ? `${session.summary.keyPoints.length} ý quan trọng · ${session.summary.actionItems.length} việc cần làm` : session.targetText}</p>
                   <time>{new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(session.createdAt))}</time>
                   <details className="history-details">
-                    <summary>Xem biên bản đầy đủ</summary>
+                    <summary>Xem toàn bộ lời gốc và bản dịch</summary>
                     {session.summary && (
                       <>
                         <h4>Ý quan trọng</h4>
@@ -947,12 +1131,36 @@ export default function Home() {
                         <button onClick={() => exportMinutes(session.summary, session.sourceText)}><FileDown size={15} /> Tải biên bản</button>
                       </>
                     )}
-                    <h4>Toàn bộ lời cuộc họp</h4>
-                    <p className="history-full-transcript">{session.sourceText}</p>
+                    <h4>Toàn bộ bản dịch</h4>
+                    {session.segments?.length ? (
+                      <div className="history-pairs">
+                        {session.segments.map((segment) => (
+                          <div className="history-pair" key={segment.id}>
+                            <div>
+                              <small>{session.sourceLabel}</small>
+                              <p>{segment.source}</p>
+                              {session.sourceCode === "zh-TW" && segment.pronunciation && <em>Pinyin · {segment.pronunciation}</em>}
+                            </div>
+                            <div>
+                              <small>{session.targetLabel}</small>
+                              <p>{segment.translation || "Đang dịch…"}</p>
+                              {session.targetCode === "zh-TW" && segment.pronunciation && <em>Pinyin · {segment.pronunciation}</em>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <h4>Toàn bộ lời cuộc họp</h4>
+                        <p className="history-full-transcript">{session.sourceText}</p>
+                        <h4>Toàn bộ nội dung đã dịch</h4>
+                        <p className="history-full-transcript history-full-translation">{session.targetText || "Chưa có bản dịch."}</p>
+                      </>
+                    )}
                   </details>
                 </article>
               )) : (
-                <div className="history-empty"><History size={34} /><strong>Chưa có phiên nào</strong><p>Các bản dịch đã hoàn tất sẽ xuất hiện tại đây.</p></div>
+                <div className="history-empty"><History size={34} /><strong>Chưa có phiên nào</strong><p>Phiên đang ghi và các bản dịch đã hoàn tất sẽ tự động xuất hiện tại đây.</p></div>
               )}
             </div>
 

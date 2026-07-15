@@ -4,9 +4,6 @@ export const maxDuration = 60;
 const LANGUAGE_CODES: Record<string, string> = {
   vi: "vi",
   "zh-TW": "zh",
-  en: "en",
-  ja: "ja",
-  ko: "ko",
 };
 
 export async function GET() {

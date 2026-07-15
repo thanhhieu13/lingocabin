@@ -403,10 +403,13 @@ h1 {
 .column-volume { margin-left: auto; color: var(--blue); }
 
 .transcript-copy { display: flex; flex-direction: column; gap: 13px; }
+.segment-block { min-width: 0; }
 .transcript-copy p { margin: 0; font-family: var(--font-display), sans-serif; font-size: clamp(15px, 1.7vw, 19px); line-height: 1.6; letter-spacing: -.25px; }
 .translated-copy p { color: #116bc1; }
 .transcript-copy .interim { color: #a4aab5; }
-.translated-copy .translating { min-height: 30px; display: flex; align-items: center; gap: 5px; }
+.transcript-copy .translating { min-height: 30px; display: flex; align-items: center; gap: 5px; }
+.pronunciation { display: block; margin-top: 4px; color: #8a789f; font-size: 10px; font-style: italic; line-height: 1.55; letter-spacing: .05px; }
+.translated-copy .pronunciation { color: #6588aa; }
 .typing-dot { width: 6px; height: 6px; border-radius: 50%; background: #74b6f5; animation: typing 1.2s infinite; }
 .typing-dot:nth-child(2) { animation-delay: .15s; }
 .typing-dot:nth-child(3) { animation-delay: .3s; }
@@ -546,6 +549,7 @@ h1 {
 .history-card-top { display: flex; justify-content: space-between; align-items: center; color: #9198a6; font-size: 9px; }
 .history-card-top > span { display: flex; align-items: center; gap: 5px; }
 .history-language { color: var(--blue-deep); font-weight: 800; }
+.history-language em { padding: 3px 6px; border-radius: 999px; color: #b3263a; background: #fff0f2; font-size: 7px; font-style: normal; letter-spacing: .5px; }
 .history-card p { margin: 10px 0 0; font-size: 11px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .history-card .history-translation { margin-top: 4px; color: #1676cb; }
 .history-card time { display: block; margin-top: 10px; color: #a0a6b1; font-size: 8px; }
@@ -555,6 +559,14 @@ h1 {
 .history-details ul { margin: 0; padding-left: 17px; color: #687286; }
 .history-details li { margin-top: 5px; font-size: 9px; line-height: 1.5; }
 .history-details .history-full-transcript { display: block; max-height: 180px; margin-top: 0; padding: 9px; border-radius: 11px; background: #f6f8fb; color: #667085; overflow-y: auto; -webkit-line-clamp: unset; font-size: 9px; }
+.history-details .history-full-translation { color: #176db8; background: #f1f7ff; }
+.history-pairs { margin-top: 7px; display: flex; flex-direction: column; gap: 8px; }
+.history-pair { padding: 10px; border: 1px solid #e9edf4; border-radius: 12px; background: #fafbfd; }
+.history-pair > div + div { margin-top: 8px; padding-top: 8px; border-top: 1px solid #e8edf4; }
+.history-pair small { display: block; color: #8c94a3; font-size: 7px; font-weight: 800; letter-spacing: .7px; text-transform: uppercase; }
+.history-card .history-pair p { display: block; margin: 3px 0 0; color: #3f4a60; overflow: visible; -webkit-line-clamp: unset; font-size: 9px; }
+.history-card .history-pair > div + div p { color: #176db8; }
+.history-pair em { display: block; margin-top: 3px; color: #86749b; font-size: 8px; font-style: italic; line-height: 1.45; }
 .history-details button { min-height: 34px; margin-top: 10px; padding: 0 11px; border: 0; border-radius: 10px; color: white; background: var(--blue); display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 800; cursor: pointer; }
 .history-empty { margin: auto; max-width: 250px; padding: 30px 0; text-align: center; color: #9aa2b0; }
 .history-empty svg { margin-bottom: 12px; }
