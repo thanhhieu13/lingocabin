@@ -1,98 +1,45 @@
-# vinext-starter
+# LingoCabin
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+MVP dịch cabin trực tiếp cho cuộc họp song ngữ. Website có thể ghi âm, nhận giọng nói, dịch tự động, đọc bản dịch và lưu lịch sử phiên ngay trên thiết bị.
 
-## Prerequisites
+## Tính năng MVP
 
-- Node.js `>=22.13.0`
+- Mặc định Việt ↔ Hoa phồn thể.
+- Hỗ trợ thêm tiếng Anh, Nhật và Hàn.
+- Ghi âm và tải file audio sau khi kết thúc.
+- Hiển thị lời gốc và bản dịch gần thời gian thực.
+- Tự động đọc bản dịch bằng giọng của trình duyệt.
+- Lưu lịch sử cục bộ bằng `localStorage`.
 
-## Quick Start
+## Chạy local
+
+Yêu cầu Node.js 20.9 trở lên.
 
 ```bash
 npm install
 npm run dev
+```
+
+Mở [http://localhost:3000](http://localhost:3000). Nên dùng Chrome hoặc Edge và cho phép truy cập micro.
+
+## Kiểm tra bản production
+
+```bash
 npm run build
+npm start
 ```
 
-This starter does not use `wrangler.jsonc`.
+## Deploy Vercel
 
-## Included Shape
+1. Đăng nhập [Vercel](https://vercel.com) bằng GitHub.
+2. Chọn **Add New → Project**.
+3. Import repository `thanhhieu13/lingocabin`.
+4. Giữ framework là **Next.js**, Root Directory là `./` và không thêm biến môi trường.
+5. Bấm **Deploy**.
 
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
+Vercel sẽ tự dùng `npm run build`. Mọi lần push tiếp theo lên nhánh `main` sẽ tự động tạo bản deploy production mới.
 
-## Workspace Auth Headers
+## Lưu ý
 
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
-```
-
-## Optional Dispatch-Owned ChatGPT Sign-In
-
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
-
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
-
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Useful Commands
-
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-
-## Learn More
-
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+- Khả năng nhận giọng nói phụ thuộc trình duyệt. Chrome và Edge có độ tương thích tốt nhất cho MVP này.
+- Audio chỉ được giữ trên thiết bị. Phần văn bản được gửi đến dịch vụ dịch máy từ route `/api/translate`.

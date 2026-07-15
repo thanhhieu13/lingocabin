@@ -132,6 +132,7 @@ export default function Home() {
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [recordingUrl, setRecordingUrl] = useState("");
+  const [recordingFileName, setRecordingFileName] = useState("phien-dich.webm");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
   const [sessions, setSessions] = useState<SavedSession[]>([]);
@@ -170,12 +171,13 @@ export default function Home() {
   }, [autoSpeak]);
 
   useEffect(() => {
+    let savedSessions: SavedSession[] = [];
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as SavedSession[];
-      if (Array.isArray(saved)) setSessions(saved);
-    } catch {
-      setSessions([]);
-    }
+      if (Array.isArray(saved)) savedSessions = saved;
+    } catch {}
+    const timeout = window.setTimeout(() => setSessions(savedSessions), 0);
+    return () => window.clearTimeout(timeout);
   }, []);
 
   useEffect(() => {
@@ -276,6 +278,7 @@ export default function Home() {
     setStatus("requesting");
     setElapsed(0);
     setInterimText("");
+    setRecordingFileName(`phien-dich-${new Date().toISOString().replaceAll(":", "-")}.webm`);
     updateSegments([]);
     translationQueueRef.current = Promise.resolve();
     window.speechSynthesis?.cancel();
@@ -650,7 +653,7 @@ export default function Home() {
                 <strong>Bản ghi đã sẵn sàng</strong>
                 <small>{formatDuration(elapsed)} · Lưu tại thiết bị</small>
               </div>
-              <a href={recordingUrl} download={`phien-dich-${Date.now()}.webm`} aria-label="Tải bản ghi âm">
+              <a href={recordingUrl} download={recordingFileName} aria-label="Tải bản ghi âm">
                 <Download size={20} />
               </a>
             </div>
