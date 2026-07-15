@@ -294,6 +294,26 @@ h1 {
 .privacy-note { display: flex; align-items: center; gap: 7px; color: #8b93a2; font-size: 10px; font-weight: 600; }
 .privacy-note svg { color: #32b879; }
 
+.streaming-status {
+  min-height: 34px;
+  margin: 0 0 9px;
+  padding: 0 12px;
+  border: 1px solid #dcecfb;
+  border-radius: 12px;
+  color: #2178c8;
+  background: #f2f8ff;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.streaming-bars { height: 17px; display: flex; align-items: center; gap: 2px; }
+.streaming-bars i { width: 2px; height: 7px; border-radius: 5px; background: var(--blue); animation: wave .75s ease-in-out infinite alternate; }
+.streaming-bars i:nth-child(2) { animation-delay: -.25s; }
+.streaming-bars i:nth-child(3) { animation-delay: -.5s; }
+
 .notice {
   margin: 2px 0 10px;
   padding: 11px 13px;
@@ -409,6 +429,36 @@ h1 {
 .recording-result small { margin-top: 2px; color: #7b8d82; font-size: 9px; }
 .recording-result a { width: 38px; height: 38px; border-radius: 12px; color: #168c59; background: white; display: grid; place-items: center; text-decoration: none; box-shadow: 0 5px 13px rgba(26, 105, 71, .09); }
 
+.summary-card {
+  margin-top: 12px;
+  padding: 20px;
+  border: 1px solid #dfeafb;
+  border-radius: 23px;
+  background: linear-gradient(145deg, #f9fbff, #f3f8ff);
+  box-shadow: 0 12px 28px rgba(25, 112, 201, .08);
+}
+
+.summary-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.summary-title-wrap { min-width: 0; display: flex; align-items: center; gap: 11px; }
+.summary-mark { width: 42px; height: 42px; flex: 0 0 auto; border-radius: 14px; color: white; background: linear-gradient(145deg, #8057ee, #1888f4); display: grid; place-items: center; box-shadow: 0 9px 18px rgba(73, 99, 225, .2); }
+.summary-title-wrap small { color: #6c7fc0; font-size: 8px; letter-spacing: 1.2px; font-weight: 800; }
+.summary-title-wrap h2 { margin: 3px 0 0; font-family: var(--font-display), sans-serif; font-size: 18px; letter-spacing: -.5px; }
+
+.minutes-download { min-height: 40px; padding: 0 13px; border: 0; border-radius: 13px; color: white; background: var(--blue); display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 10px; font-weight: 800; cursor: pointer; box-shadow: 0 8px 17px rgba(24, 136, 244, .18); }
+.summary-overview { margin: 15px 0 0; color: #4c5870; font-size: 11px; line-height: 1.7; }
+.summary-grid { margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
+.summary-grid article { padding: 14px; border: 1px solid rgba(218, 228, 243, .85); border-radius: 16px; background: rgba(255, 255, 255, .75); }
+.summary-grid h3, .action-list h3 { margin: 0; color: #27344d; font-size: 10px; display: flex; align-items: center; gap: 7px; }
+.summary-grid h3 svg { color: var(--blue); }
+.summary-grid ul { margin: 10px 0 0; padding-left: 16px; color: #667086; }
+.summary-grid li { margin-top: 6px; padding-left: 2px; font-size: 9px; line-height: 1.55; }
+.action-list { margin-top: 11px; padding: 14px; border-radius: 16px; background: white; }
+.action-row { min-height: 38px; display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 9px; border-top: 1px solid #edf1f6; }
+.action-row:first-of-type { margin-top: 10px; }
+.action-row > span { width: 20px; height: 20px; border-radius: 7px; color: var(--blue); background: #eaf4ff; display: grid; place-items: center; font-size: 8px; font-weight: 800; }
+.action-row strong { font-size: 9px; }
+.action-row small { color: #8b94a4; font-size: 8px; }
+
 .bottom-dock {
   min-height: 104px;
   padding: 18px 46px 24px;
@@ -499,6 +549,13 @@ h1 {
 .history-card p { margin: 10px 0 0; font-size: 11px; line-height: 1.55; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .history-card .history-translation { margin-top: 4px; color: #1676cb; }
 .history-card time { display: block; margin-top: 10px; color: #a0a6b1; font-size: 8px; }
+.history-details { margin-top: 11px; padding-top: 10px; border-top: 1px solid #edf0f5; }
+.history-details summary { color: var(--blue-deep); font-size: 9px; font-weight: 800; cursor: pointer; }
+.history-details h4 { margin: 13px 0 6px; color: #3f4a60; font-size: 9px; }
+.history-details ul { margin: 0; padding-left: 17px; color: #687286; }
+.history-details li { margin-top: 5px; font-size: 9px; line-height: 1.5; }
+.history-details .history-full-transcript { display: block; max-height: 180px; margin-top: 0; padding: 9px; border-radius: 11px; background: #f6f8fb; color: #667085; overflow-y: auto; -webkit-line-clamp: unset; font-size: 9px; }
+.history-details button { min-height: 34px; margin-top: 10px; padding: 0 11px; border: 0; border-radius: 10px; color: white; background: var(--blue); display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 800; cursor: pointer; }
 .history-empty { margin: auto; max-width: 250px; padding: 30px 0; text-align: center; color: #9aa2b0; }
 .history-empty svg { margin-bottom: 12px; }
 .history-empty strong { display: block; color: #394052; font-size: 13px; }
@@ -555,6 +612,14 @@ h1 {
   .source-column { border-right: 0; border-bottom: 1px solid #e8edf3; }
   .transcript-copy p { font-size: 16px; line-height: 1.55; }
   .recording-result { margin-bottom: 4px; }
+  .streaming-status { margin-top: -1px; font-size: 9px; }
+  .summary-card { padding: 16px; border-radius: 20px; }
+  .summary-header { align-items: flex-start; }
+  .summary-title-wrap h2 { font-size: 15px; }
+  .minutes-download { width: 42px; height: 42px; min-height: 42px; padding: 0; font-size: 0; flex: 0 0 auto; }
+  .summary-grid { grid-template-columns: 1fr; }
+  .action-row { grid-template-columns: 25px minmax(0, 1fr); padding: 7px 0; }
+  .action-row small { grid-column: 2; }
   .bottom-dock { position: fixed; left: 0; right: 0; bottom: 0; min-height: 104px; padding: 16px 20px max(18px, env(safe-area-inset-bottom)); grid-template-columns: 94px 1fr; gap: 10px; box-shadow: 0 -14px 34px rgba(34, 52, 78, .08); }
   .history-button { height: 62px; border-radius: 20px; flex-direction: column; gap: 3px; }
   .history-button span { font-size: 9px; }
